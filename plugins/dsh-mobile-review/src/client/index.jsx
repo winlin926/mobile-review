@@ -50,7 +50,7 @@ function registerUi(ctx) {
 
 export async function apply(ctx) {
   const disposeRemote = await ctx.remote.$mount(createClientContribution())
-  const ui = ctx.inject(['remote.mobileReview', 'slots', 'locale', 'configForms'], registerUi)
+  const ui = ctx.inject(['remote:mobileReview', 'slots', 'locale', 'configForms'], registerUi)
   try {
     await ui
   } catch (error) {

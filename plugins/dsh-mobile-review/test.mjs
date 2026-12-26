@@ -32,6 +32,12 @@ async function harness(t, servers = {}, editor, extras = {}) {
     await ctx.plugin(mod.default ?? mod, name === 'dsh-mcp-manager' ? { servers } : {}).await()
   }
   if (editor) await ctx.plugin({ name: 'test-config-editor', apply(inner) { inner.provide('configEditor', editor) } }).await()
+  if (extras.workspaceRegistry) {
+    await ctx.plugin({
+      name: 'test-workspace-registry',
+      apply(inner) { inner.provide('workspaceRegistry', extras.workspaceRegistry) },
+    }).await()
+  }
   if (extras.skills) {
     const mod = await load('dsh-skill')
     await ctx.plugin(mod.default ?? mod, {}).await()
@@ -469,6 +475,48 @@ test('dashboard workspace scan skips build output directories at every root', as
   await owner.dispose()
 })
 
+test('dashboard and project scope read directories from workspace environments', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'mobile-review workspace '))
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 4 }))
+  const meta = join(dir, '.mobile-review')
+  mkdirSync(meta, { recursive: true })
+  writeFileSync(join(meta, 'events.jsonl'), JSON.stringify({
+    type: 'feedback',
+    id: 'workspace-note',
+    at: 1000,
+    url: '',
+    note: 'from workspace environment',
+    target: { selector: '#workspace', tag: 'button', classes: [], text: '', outerHTML: '' },
+    rect: { x: 0, y: 0, w: 10, h: 10 },
+    viewport: { w: 390, h: 844, dpr: 2, safeArea: { t: 0, r: 0, b: 0, l: 0 }, viewportFit: false },
+    console: [],
+    network: [],
+    ua: '',
+  }) + '\n')
+  const environmentIds = []
+  const workspaceRegistry = {
+    list: () => [{ id: 'w1', defaultEnvironmentId: 'env-1', title: 'Workspace', sessionIds: [] }],
+    environments: {
+      mainDirectory(id) {
+        environmentIds.push(id)
+        return dir
+      },
+    },
+  }
+  const ctx = await harness(t, {}, managedEditor([{
+    entry: { options: { id: 'mcp-server-mobile-review', config: { serverName: 'mobile-review' } } },
+  }]), { workspaceRegistry })
+  const owner = ctx.plugin(plugin)
+  await owner.await()
+  const service = ctx.get('mobileReview')
+  const board = await service.dashboard()
+  assert.deepEqual(board.projects.map(item => item.projectDir), [realpathSync.native(dir)])
+  assert.deepEqual(board.feedback.map(item => item.id), ['workspace-note'])
+  assert.ok(environmentIds.length > 0 && environmentIds.every(id => id === 'env-1'))
+  assert.deepEqual(await service.resolveFeedback({ projectDir: dir, ids: ['workspace-note'] }), { resolved: 1 })
+  await owner.dispose()
+})
+
 test('skillMode and mcpMode drive the embedded mobile-review skill', async t => {
   const editor = {
     configuration: () => [{ entry: { options: { id: 'mcp-server-mobile-review', config: { serverName: 'mobile-review' } } } }],
@@ -725,6 +773,8 @@ test('build artifacts carry the ModuleLoader client bundle and a valid typert ma
   assert.ok(source.includes('window.__ModuleLoader__.load({id:"dsh-mobile-review"'))
   assert.ok(source.includes('data-mobile-review-guide'))
   assert.ok(source.includes('data-mobile-review-ai-off'))
+  assert.ok(source.includes('"remote:mobileReview"'))
+  assert.equal(source.includes('"remote.mobileReview"'), false)
   assert.doesNotThrow(() => new vm.Script(source, { filename: 'client.js' }))
   let registered
   vm.runInNewContext(source, { window: { __ModuleLoader__: { load: value => { registered = value } } } })

@@ -190,7 +190,8 @@ export class MobileReviewService extends Service {
     if (registry && typeof registry.list === 'function') {
       try {
         for (const workspace of registry.list()) {
-          if (workspace && typeof workspace.path === 'string') roots.add(workspace.path)
+          const dir = registry.environments?.mainDirectory?.(workspace?.defaultEnvironmentId)
+          if (typeof dir === 'string') roots.add(dir)
         }
       } catch {}
     }
